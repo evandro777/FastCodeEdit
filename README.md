@@ -30,8 +30,8 @@ code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v
 
 ## Working on it next to the apps
 
-The apps pin a tag, but `FastApps/.cargo/config.toml` (outside every repo, so CI never sees it) patches the crates to the
-sibling `FastCodeEdit/` folder. An edit here shows up in all three apps at once, with no push.
+The apps pin a tag, but an untracked `.cargo/config.toml` in each app (listed in its `.git/info/exclude`, so CI never sees it) patches the crates to the
+sibling `FastCodeEdit/` folder. It is per app: a patch in the parent folder warns in every app that does not use the crates. An edit here shows up in all three apps at once, with no push.
 
 ## Releasing a change
 

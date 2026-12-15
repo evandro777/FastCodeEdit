@@ -141,30 +141,40 @@ pub struct Frame {
 /// Rows drawn above and below the view, so a scroll does not show a blank edge before the next frame.
 const MARGIN_ROWS: usize = 3;
 
-/// shortcut: the astral planes from U+1F000 (pictographs, symbols, emoji), the common BMP ones that show as emoji by
-/// default (✅ ❌ ✨ ⭐ ❓ ⚡...), and a variation selector or joiner that follows one; other BMP symbols (⚠ ✔) stay in
-/// the text font. Upgrade with the full Emoji_Presentation table if one is missed.
 /// The emoji a text starts with and the rest, without the spaces between them: the Markdown view draws a heading's
-/// emoji with the emoji font and the rest with the text font.
+/// emoji with the emoji font and the rest with the text font. Rules of UTS #51 from ICU's data: a character with
+/// `Emoji_Presentation` is one unless U+FE0E asks for text, any `Emoji` one when U+FE0F follows, and what a sequence
+/// adds (selector, joiner, keycap, skin tone, tags, the emoji after a joiner) stays with it.
 pub fn split_emoji(s: &str) -> (&str, &str) {
-    let mut emoji = false;
-    let end = s
-        .char_indices()
-        .find(|&(_, c)| {
-            emoji = is_emoji(c, emoji);
-            !emoji && !c.is_whitespace()
-        })
-        .map_or(s.len(), |(i, _)| i);
+    let (mut emoji, mut prev) = (false, ' ');
+    let mut chars = s.char_indices().peekable();
+    let mut end = s.len();
+    while let Some((i, c)) = chars.next() {
+        emoji = is_emoji(c, emoji, prev, chars.peek().map(|&(_, n)| n));
+        prev = c;
+        if !emoji && !c.is_whitespace() {
+            end = i;
+            break;
+        }
+    }
     let (lead, rest) = s.split_at(end);
     (lead.trim_end(), rest)
 }
 
-fn is_emoji(c: char, after_emoji: bool) -> bool {
-    c >= '\u{1F000}'
-        || matches!(c, '\u{231A}'..='\u{231B}' | '\u{23E9}'..='\u{23EC}' | '\u{23F0}' | '\u{23F3}' | '\u{26A1}'
-            | '\u{2705}' | '\u{2728}' | '\u{274C}' | '\u{274E}' | '\u{2753}'..='\u{2755}' | '\u{2757}'
-            | '\u{2795}'..='\u{2797}' | '\u{2B50}' | '\u{2B55}')
-        || (after_emoji && matches!(c, '\u{FE0F}' | '\u{200D}'))
+/// Whether `c` is drawn as emoji, given whether the character before it (`prev`) was one and the one after (`next`).
+fn is_emoji(c: char, after_emoji: bool, prev: char, next: Option<char>) -> bool {
+    use icu_properties::{
+        CodePointSetData,
+        props::{Emoji, EmojiModifier, EmojiPresentation},
+    };
+    let emoji = CodePointSetData::new::<Emoji>();
+    let starts = (CodePointSetData::new::<EmojiPresentation>().contains(c) && next != Some('\u{FE0E}'))
+        || (emoji.contains(c) && next == Some('\u{FE0F}'));
+    starts
+        || (after_emoji
+            && (matches!(c, '\u{FE0F}' | '\u{200D}' | '\u{20E3}' | '\u{E0020}'..='\u{E007F}')
+                || CodePointSetData::new::<EmojiModifier>().contains(c)
+                || (prev == '\u{200D}' && emoji.contains(c))))
 }
 
 pub fn is_markdown_name(name: &str) -> bool {
@@ -542,10 +552,11 @@ impl Editor {
                 let mut shown = String::with_capacity(bytes.len());
                 let mut prev = ' ';
                 let mut emoji = false;
-                for c in text[bytes].chars() {
+                let mut chars = text[bytes].chars().peekable();
+                while let Some(c) = chars.next() {
                     // An emoji is its own run, so the window can draw it in the color emoji font: the fallback that
                     // fontconfig picks for it is often a black-and-white symbol font with the wrong picture.
-                    let c_emoji = is_emoji(c, emoji);
+                    let c_emoji = is_emoji(c, emoji, prev, chars.peek().copied());
                     if !shown.is_empty()
                         && (c_emoji != emoji || (!ligatures && prev.is_ascii_punctuation() && c.is_ascii_punctuation()))
                     {
@@ -559,8 +570,8 @@ impl Editor {
                         from = col;
                     }
                     emoji = c_emoji;
+                    let w = width(c, prev, col, wrapped.tab());
                     prev = c;
-                    let w = width(c, col, wrapped.tab());
                     if c == '\t' {
                         shown.extend(std::iter::repeat_n(' ', w));
                     } else {
@@ -628,6 +639,7 @@ impl Editor {
             let mut col = 0;
             let mut run = String::new();
             let mut from_col = 0;
+            let mut before = ' ';
             for (i, c) in text[row.bytes.clone()].char_indices() {
                 let at = row.bytes.start + i;
                 let (leading, trailing) = (at < ends.1, at >= ends.2);
@@ -644,13 +656,14 @@ impl Editor {
                         from_col = col;
                     }
                     if c == '\t' {
-                        let w = width(c, col, self.wrapped.tab());
+                        let w = width(c, before, col, self.wrapped.tab());
                         out.push(mark(row.row, row.indent + col, format!("{:<w$}", '→')));
                     } else {
                         run.push('·');
                     }
                 }
-                col += width(c, col, self.wrapped.tab());
+                col += width(c, before, col, self.wrapped.tab());
+                before = c;
             }
             if !run.is_empty() {
                 out.push(mark(row.row, row.indent + from_col, run));
@@ -1128,11 +1141,12 @@ impl Editor {
             start = next;
         }
         let end = b.line_end(start);
-        let mut col = 0;
+        let (mut col, mut prev) = (0, ' ');
         let at = text[start..end]
             .char_indices()
             .find(|&(_, c)| {
-                col += width(c, col, tab);
+                col += width(c, prev, col, tab);
+                prev = c;
                 col > want
             })
             .map_or(end, |(i, _)| start + i);
@@ -2037,6 +2051,18 @@ mod tests {
             split_emoji("🏷\u{FE0F} Título da tarefa"),
             ("🏷\u{FE0F}", "Título da tarefa")
         );
+        assert_eq!(split_emoji("\u{26A0}\u{FE0F} Impacto"), ("\u{26A0}\u{FE0F}", "Impacto"));
+        assert_eq!(split_emoji("☔ Chuva"), ("☔", "Chuva"));
+        assert_eq!(split_emoji("1\u{FE0F}\u{20E3} Um"), ("1\u{FE0F}\u{20E3}", "Um"));
+        assert_eq!(
+            split_emoji("👨\u{200D}👩\u{200D}👧 Família"),
+            ("👨\u{200D}👩\u{200D}👧", "Família")
+        );
+        assert_eq!(split_emoji("👍🏽 Ok"), ("👍🏽", "Ok"));
+        assert_eq!(split_emoji("🇧🇷 Brasil"), ("🇧🇷", "Brasil"));
+        assert_eq!(split_emoji("\u{26A0}\u{FE0E} texto"), ("", "\u{26A0}\u{FE0E} texto"));
+        assert_eq!(split_emoji("\u{26A0} texto"), ("", "\u{26A0} texto"));
+        assert_eq!(split_emoji("1 item"), ("", "1 item"));
         assert_eq!(split_emoji("📥📤  Out"), ("📥📤", "Out"));
         assert_eq!(split_emoji("Plain 🏷"), ("", "Plain 🏷"));
         assert_eq!(split_emoji("🎯"), ("🎯", ""));

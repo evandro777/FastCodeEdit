@@ -11,18 +11,21 @@ use unicode_width::UnicodeWidthChar;
 /// The tab width when neither Preferences nor `.editorconfig` says another.
 pub const TAB: usize = 4;
 
-/// The columns `c` takes when it starts at column `col` of its visual row, with tab stops every `tab` (at least 1).
-pub fn width(c: char, col: usize, tab: usize) -> usize {
-    if c == '\t' {
-        tab - col % tab
-    } else {
-        c.width().unwrap_or(1)
+/// The columns `c` takes when it starts at column `col` of its visual row, with tab stops every `tab` (at least 1);
+/// `prev` is the char before it. U+FE0F makes a one-column symbol (⚠, ❤) an emoji, which is drawn two columns wide.
+pub fn width(c: char, prev: char, col: usize, tab: usize) -> usize {
+    match c {
+        '\t' => tab - col % tab,
+        '\u{FE0F}' => prev.width().filter(|&w| w == 1).unwrap_or(0),
+        _ => c.width().unwrap_or(1),
     }
 }
 
 /// The column after `s`, which starts at column `col`.
 pub fn advance(col: usize, s: &str, tab: usize) -> usize {
-    s.chars().fold(col, |col, c| col + width(c, col, tab))
+    s.chars()
+        .fold((col, ' '), |(col, prev), c| (col + width(c, prev, col, tab), c))
+        .0
 }
 
 /// The columns the continuation rows of a Markdown line are indented by, so they start under its text: past its
@@ -59,7 +62,7 @@ pub fn visual_rows(line: &str, cols: usize, hang: usize, tab: usize) -> Vec<Rang
     let mut cols = full;
     let next = full.saturating_sub(hang).max(1);
     let mut rows = Vec::new();
-    let (mut start, mut col, mut seg_start) = (0, 0, 0);
+    let (mut start, mut col, mut seg_start, mut prev) = (0, 0, 0, ' ');
     for (end, _) in linebreaks(line) {
         let seg = &line[seg_start..end];
         let body = seg.trim_end_matches([' ', '\n']);
@@ -73,13 +76,15 @@ pub fn visual_rows(line: &str, cols: usize, hang: usize, tab: usize) -> Vec<Rang
         for (i, c) in seg.char_indices() {
             let at = seg_start + i;
             // Trailing spaces hang: they never start a new row.
-            if i < body.len() && col > 0 && col + width(c, col, tab) > cols {
+            // U+FE0F stays with its symbol: a row never starts with it.
+            if i < body.len() && col > 0 && c != '\u{FE0F}' && col + width(c, prev, col, tab) > cols {
                 rows.push(start..at);
                 start = at;
                 col = 0;
                 cols = next;
             }
-            col += width(c, col, tab);
+            col += width(c, prev, col, tab);
+            prev = c;
         }
         seg_start = end;
     }
@@ -270,11 +275,19 @@ impl Wrapped {
         let at = start + rows[i].start;
         let slice = &self.text[at..start + rows[i].end];
         let last_row = i + 1 == rows.len();
-        let mut x = 0;
-        for (b, c) in slice.char_indices() {
-            let w = width(c, x, self.tab());
+        let (mut x, mut prev) = (0, ' ');
+        let mut chars = slice.char_indices().peekable();
+        while let Some((b, c)) = chars.next() {
+            let mut w = width(c, prev, x, self.tab());
+            let mut after = b + c.len_utf8();
+            // A symbol and its U+FE0F are one emoji: a click lands before it or after it, never between.
+            if let Some(&(_, vs)) = chars.peek().filter(|&&(_, n)| n == '\u{FE0F}') {
+                w += width(vs, c, x + w, self.tab());
+                after += vs.len_utf8();
+                chars.next();
+            }
+            prev = c;
             if col < x + w {
-                let after = b + c.len_utf8();
                 let past = col - x > w / 2 && (last_row || after < slice.len());
                 return at + if past { after } else { b };
             }
@@ -322,6 +335,14 @@ mod tests {
     fn wide_chars_take_two_columns() {
         assert_eq!(advance(0, "## 👣 a", TAB), 7);
         assert_eq!(advance(0, "e\u{301}", TAB), 1);
+    }
+
+    #[test]
+    fn a_selector_makes_a_narrow_symbol_an_emoji_two_columns_wide() {
+        assert_eq!(advance(0, "\u{26A0}\u{FE0F},", TAB), 3);
+        assert_eq!(advance(0, "\u{2614}\u{FE0F}", TAB), 2);
+        assert_eq!(advance(0, "1\u{FE0F}\u{20E3}", TAB), 2);
+        assert_eq!(rows("ab \u{26A0}\u{FE0F}", 4), ["ab ", "\u{26A0}\u{FE0F}"]);
     }
 
     fn rows(line: &str, cols: usize) -> Vec<&str> {

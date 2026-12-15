@@ -1,9 +1,11 @@
 //! The text being edited: the caret, the selection, undo and redo, and the editing rules that depend on the text
 //! (indent, Markdown list continuation, words). It knows nothing about rows or windows: offsets are bytes of the text
 //! and always sit on a char boundary. Moving by visual rows is `editor.rs`, which also has the wrap.
-//! shortcut: a "character" is a Unicode code point, so deleting an emoji with a joiner takes several presses; upgrade
-//! with `unicode-segmentation` together with the column width (`wrap.rs`).
+//! shortcut: the caret and Backspace/Delete move by grapheme cluster, but a word or the statistics still count code
+//! points, so CJK text without spaces is one word; the column width (`wrap.rs`) is per char.
 use std::ops::Range;
+
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// How far an edit may be merged with the one before it, so one undo takes back a whole word typed or a run of deletes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -208,7 +210,12 @@ impl Buffer {
         while !self.text.is_char_boundary(o) {
             o -= 1;
         }
-        o
+        // Never inside a cluster (⚠ and its U+FE0F): the caret would take two steps over one emoji.
+        let mut cursor = GraphemeCursor::new(o, self.text.len(), true);
+        match cursor.is_boundary(&self.text, 0) {
+            Ok(false) => cursor.prev_boundary(&self.text, 0).ok().flatten().unwrap_or(o),
+            _ => o,
+        }
     }
 
     /// Moves the caret; `extend` keeps the anchor, so the text between them is selected.
@@ -236,12 +243,16 @@ impl Buffer {
         self.select(0..self.text.len());
     }
 
+    /// The start of the grapheme cluster before `offset`, so an emoji with its selector or skin tone is one step.
     pub fn prev_char(&self, offset: usize) -> usize {
-        self.text[..offset].char_indices().next_back().map_or(0, |(i, _)| i)
+        self.text[..offset]
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(0, |(i, _)| i)
     }
 
     pub fn next_char(&self, offset: usize) -> usize {
-        offset + self.text[offset..].chars().next().map_or(0, char::len_utf8)
+        offset + self.text[offset..].graphemes(true).next().map_or(0, str::len)
     }
 
     /// Start of the word before `offset`: spaces are skipped, then one run of letters or one run of punctuation.
@@ -1133,6 +1144,22 @@ mod tests {
         let mut b = Buffer::new("");
         b.insert("x\r\ny");
         assert_eq!(b.text(), "x\ny");
+    }
+
+    #[test]
+    fn an_emoji_with_its_selector_or_skin_tone_is_one_step() {
+        let t = "a\u{26A0}\u{FE0F}b👍🏽c";
+        let mut b = at(t, 7);
+        assert_eq!((b.prev_char(7), b.next_char(1)), (1, 7));
+        b.set_cursor(4, false); // between ⚠ and U+FE0F
+        assert_eq!(b.cursor(), 1);
+        b.set_cursor(7, false);
+        b.backspace(false);
+        assert_eq!(b.text(), "ab👍🏽c");
+        let mut b = at(t, 12); // inside 👍🏽, which starts at 8
+        assert_eq!(b.cursor(), 8);
+        b.delete(false);
+        assert_eq!(b.text(), "a\u{26A0}\u{FE0F}bc");
     }
 
     #[test]

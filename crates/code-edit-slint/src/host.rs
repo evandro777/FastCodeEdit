@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use code_edit::editor::{Editor, Frame, FrameOpts, Mods};
+use code_edit::editor::{Editor, Frame, FrameOpts, Mods, Whitespace};
 
 use crate::keys::{Clipboard, KeyOutcome, handle_key};
 
@@ -63,6 +63,8 @@ struct Slot {
     visible_rows: usize,
     wrap: bool,
     line_numbers: bool,
+    ligatures: bool,
+    whitespace: Whitespace,
     completions: Vec<String>,
     reveal: i32,
     focus: i32,
@@ -82,6 +84,8 @@ impl Slot {
             visible_rows: 40,
             wrap: true,
             line_numbers: false,
+            ligatures: false,
+            whitespace: Whitespace::default(),
             completions: Vec::new(),
             reveal: 0,
             focus: 0,
@@ -94,7 +98,8 @@ impl Slot {
 
     fn view(&mut self) -> View {
         let opts = FrameOpts {
-            ligatures: false,
+            ligatures: self.ligatures,
+            whitespace: self.whitespace,
             wrap: self.wrap,
             line_numbers: self.line_numbers,
             ..FrameOpts::default()
@@ -225,6 +230,16 @@ impl Host {
         self.with(slot, |s| {
             s.editor.buf.tabs = set.0;
             s.editor.set_indent(set.1, None);
+        });
+    }
+
+    /// How the slot draws, to match another editor in the app: ligatures, which whitespace gets a mark, and the tab
+    /// width in columns. The listener is not told: no text changed.
+    pub fn set_look(&self, slot: usize, ligatures: bool, whitespace: Whitespace, tab: usize) {
+        self.with(slot, |s| {
+            s.ligatures = ligatures;
+            s.whitespace = whitespace;
+            s.editor.buf.tab_width = Some(tab);
         });
     }
 
@@ -394,6 +409,29 @@ mod tests {
             ctrl: true,
             ..Mods::default()
         }
+    }
+
+    #[test]
+    fn set_look_marks_whitespace_without_telling_the_app() {
+        let marks = Rc::new(Cell::new(usize::MAX));
+        let count = marks.clone();
+        let host = Host::new(1, move |_, v| count.set(v.frame.marks.len()));
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let to = heard.clone();
+        host.listen(move |_, slot, event| to.borrow_mut().push((slot, event)));
+        host.set_text(0, "  a\n");
+        assert_eq!(marks.get(), 0);
+        host.set_look(
+            0,
+            true,
+            Whitespace {
+                leading: true,
+                ..Whitespace::default()
+            },
+            4,
+        );
+        assert!(marks.get() > 0);
+        assert!(heard.borrow().is_empty());
     }
 
     #[test]

@@ -7,7 +7,7 @@ notes (why the surface only draws, the sink, wrapping, macros) are in FastEdit's
 
 - After editing Rust: `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test`. Use the Edit tool, not sed or heredocs.
 - **A change here can break FastEdit, FastDB and FastApiClient**: build and test all three (they pick this folder up
-  through `FastApps/.cargo/config.toml`) before tagging. FastApiClient and FastDB use `code_edit::format` and the
+  through each app's untracked `.cargo/config.toml`) before tagging. FastApiClient and FastDB use `code_edit::format` and the
   `ProblemKind` numbers; FastEdit's tests read `ui/editor.slint` through `UI_DIR` (the `SYNTAX` table).
 - The crate knows nothing of any app: an app feature goes through `Editor::ext` (`Extension`), not a call beside the editor.
 - Dependencies stay few and light; every one lands in three apps. After changing them run `cargo audit`.

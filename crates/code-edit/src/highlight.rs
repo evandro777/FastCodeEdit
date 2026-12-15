@@ -368,6 +368,15 @@ fn classify(scope: &str) -> Option<Role> {
         || (starts("punctuation.definition") && scope.ends_with(".markdown"))
     {
         Role::Muted
+    // A diff: `+` lines green, `-` lines orange (there is no red role), `@@` dim, file headers like headings.
+    } else if starts("markup.inserted") {
+        Role::Quote
+    } else if starts("markup.deleted") {
+        Role::Entity
+    } else if starts("meta.diff.range") {
+        Role::Muted
+    } else if starts("meta.diff.header") {
+        Role::Heading
     } else if starts("markup.heading") {
         Role::Heading
     } else if starts("markup.underline.link") || starts("string.other.link") || starts("meta.link") {
@@ -435,6 +444,18 @@ mod tests {
             .find(|(t, _)| t.contains(text))
             .unwrap_or_else(|| panic!("{text:?} not in {tokens:?}"))
             .1
+    }
+
+    #[test]
+    fn a_diff_colors_added_and_removed_lines() {
+        let mut h = highlighter("a.rs.diff");
+        let text =
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@ fn x()\n context\n-old line\n+new line";
+        let lines = marked(&mut h, text);
+        assert_eq!(role_of(&lines[5], "old"), Role::Entity);
+        assert_eq!(role_of(&lines[6], "new"), Role::Quote);
+        assert_eq!(role_of(&lines[3], "-1,2"), Role::Muted);
+        assert_eq!(role_of(&lines[4], "context"), Role::Plain);
     }
 
     #[test]
