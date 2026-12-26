@@ -64,6 +64,7 @@ macro_rules! host {
                     marks: spans(f.marks),
                     tab_marks: rects(f.tabs),
                     selection: rects(f.selection),
+                    matches: rects(f.matches),
                     carets: rects(f.carets),
                     brackets: rects(f.brackets),
                     gutter_rows: model(f.gutter.into_iter().map(|(row, line)| GutterRow {
@@ -75,6 +76,7 @@ macro_rules! host {
                     caret_col: f.caret_col as i32,
                     caret_line: view.caret_line as i32,
                     has_selection: view.has_selection,
+                    finding: view.finding,
                     completions: model(view.completions.into_iter().map(SharedString::from)),
                     reveal: view.reveal,
                     focus: view.focus,

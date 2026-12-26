@@ -98,6 +98,8 @@ struct Snapshot {
     stack: ScopeStack,
     /// Inside a Markdown fence of a known language: the state of that language's own grammar.
     fence: Option<(ParseState, ScopeStack)>,
+    fence_indent: usize,
+    list_indent: Option<usize>,
 }
 
 impl Snapshot {
@@ -106,6 +108,8 @@ impl Snapshot {
             parse: ParseState::new(syntax),
             stack: ScopeStack::new(),
             fence: None,
+            fence_indent: 0,
+            list_indent: None,
         }
     }
 }
@@ -227,6 +231,7 @@ impl Highlighter {
         };
         let mut state = self.snapshots[&k].clone();
         let mut out = Vec::with_capacity(lines.len());
+        let markdown = self.syntax.name == "Markdown";
         for line in k * STRIDE..lines.end {
             if line % STRIDE == 0 {
                 self.snapshots.entry(line / STRIDE).or_insert_with(|| state.clone());
@@ -242,20 +247,54 @@ impl Highlighter {
             let mut s = String::with_capacity(range.len() + 1);
             s.push_str(&text[range.clone()]);
             s.push('\n');
-            let was_fenced = in_fence(&state.stack);
-            let mut tokens = self.tokens(&mut state.parse, &mut state.stack, &s);
-            // The Markdown grammar says where a fence starts and ends, but leaves its body to us. Following the grammar
-            // (not matching the markers here) means the two can never disagree about what is code.
-            match (was_fenced, in_fence(&state.stack)) {
+            let was_fenced = markdown && in_fence(&state.stack);
+            let (prefix, indent) = if markdown { indent_to(&s, 0, usize::MAX) } else { (0, 0) };
+            let normalized = !was_fenced
+                && state
+                    .list_indent
+                    .is_some_and(|list| (list..=list + 3).contains(&indent))
+                && (indent > 3 || s[..prefix].contains('\t'))
+                && fence_marker(&s[prefix..]);
+            let mut tokens = if normalized {
+                // Syntect treats four columns or a tab as indented code, even inside a list.
+                let mut tokens = self.tokens(&mut state.parse, &mut state.stack, &format!("   {}", &s[prefix..]));
+                for (range, _) in &mut tokens {
+                    let original = |at| if at < 3 { 0 } else { at - 3 + prefix };
+                    *range = original(range.start)..original(range.end);
+                }
+                tokens.retain(|(range, _)| !range.is_empty());
+                tokens
+            } else {
+                self.tokens(&mut state.parse, &mut state.stack, &s)
+            };
+            let fenced = markdown && in_fence(&state.stack);
+            // The Markdown grammar decides where a fence ends and leaves its body to the embedded grammar.
+            match (was_fenced, fenced) {
                 (false, true) => {
                     let info = s.trim_start().trim_start_matches(['`', '~']);
                     state.fence = syntax_for(self.set, info).map(|x| (ParseState::new(x), ScopeStack::new()));
+                    state.fence_indent = indent;
                 }
                 (true, true) => {
                     if let Some((parse, stack)) = &mut state.fence {
                         // What the language leaves uncolored stays `Code`, so the block still stands out from the prose.
+                        let (removed, columns) = indent_to(&s, 0, state.fence_indent);
+                        let extra = columns.saturating_sub(state.fence_indent);
+                        let body = if extra == 0 {
+                            std::borrow::Cow::Borrowed(&s[removed..])
+                        } else {
+                            // A tab crossing the fence indent leaves some columns in the code body.
+                            std::borrow::Cow::Owned(format!("{}{}", &"   "[..extra], &s[removed..]))
+                        };
                         tokens.clear();
-                        for (range, role) in self.tokens(parse, stack, &s) {
+                        if removed > 0 {
+                            push_merged(&mut tokens, 0..removed, Role::Code);
+                        }
+                        for (range, role) in self.tokens(parse, stack, &body) {
+                            if range.end <= extra {
+                                continue;
+                            }
+                            let range = removed + range.start.saturating_sub(extra)..removed + range.end - extra;
                             let role = if role == Role::Plain { Role::Code } else { role };
                             push_merged(&mut tokens, range, role);
                         }
@@ -263,7 +302,17 @@ impl Highlighter {
                 }
                 _ => state.fence = None,
             }
-            if self.syntax.name == "Markdown" && !was_fenced && !in_fence(&state.stack) {
+            if markdown {
+                if !has_scope(&state.stack, "markup.list", &LIST_SCOPE) {
+                    state.list_indent = None;
+                } else if !was_fenced
+                    && !fenced
+                    && let Some(list) = list_indent(&s[prefix..], prefix, indent, &tokens)
+                {
+                    state.list_indent = Some(list);
+                }
+            }
+            if markdown && !was_fenced && !fenced {
                 strike(&s[..s.len() - 1], &mut tokens);
             }
             if line >= lines.start {
@@ -314,9 +363,56 @@ impl Highlighter {
 /// Only the Markdown grammar has this scope, so other languages never look for a fence.
 fn in_fence(stack: &ScopeStack) -> bool {
     static FENCE: OnceLock<Option<Scope>> = OnceLock::new();
-    FENCE
-        .get_or_init(|| Scope::new("markup.raw.code-fence").ok())
+    has_scope(stack, "markup.raw.code-fence", &FENCE)
+}
+
+static LIST_SCOPE: OnceLock<Option<Scope>> = OnceLock::new();
+
+fn has_scope(stack: &ScopeStack, name: &str, scope: &OnceLock<Option<Scope>>) -> bool {
+    scope
+        .get_or_init(|| Scope::new(name).ok())
         .is_some_and(|fence| stack.as_slice().iter().any(|s| fence.is_prefix_of(*s)))
+}
+
+/// Counts the leading spaces and tabs up to the requested column, including a tab that crosses it.
+fn indent_to(line: &str, mut col: usize, end: usize) -> (usize, usize) {
+    let mut bytes = 0;
+    for byte in line.bytes().take_while(|b| matches!(b, b' ' | b'\t')) {
+        if col >= end {
+            break;
+        }
+        col += if byte == b'\t' { 4 - col % 4 } else { 1 };
+        bytes += 1;
+    }
+    (bytes, col)
+}
+
+fn fence_marker(line: &str) -> bool {
+    if line.starts_with("~~~") {
+        return true;
+    }
+    line.starts_with("```") && !line.trim_start_matches('`').contains('`')
+}
+
+fn list_indent(line: &str, start: usize, col: usize, tokens: &Tokens) -> Option<usize> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let marker = match (digits, line.as_bytes().get(digits)?) {
+        (0, b'-' | b'+' | b'*') | (1..=9, b'.' | b')') => digits + 1,
+        _ => return None,
+    };
+    if !tokens
+        .iter()
+        .any(|(r, role)| *role == Role::Entity && r.contains(&(start + marker - 1)))
+    {
+        return None;
+    }
+    let (bytes, end) = indent_to(&line[marker..], col + marker, usize::MAX);
+    let padding = end - col - marker;
+    Some(if (1..=4).contains(&padding) && &line[marker + bytes..] != "\n" {
+        end
+    } else {
+        col + marker + 1
+    })
 }
 
 /// The bundled Markdown grammar knows no `~~strikethrough~~`, so mark `~~text~~` (markers and text) as `Muted`, the
@@ -375,9 +471,7 @@ fn classify(scope: &str) -> Option<Role> {
         Role::Entity
     } else if starts("meta.diff.range") {
         Role::Muted
-    } else if starts("meta.diff.header") {
-        Role::Heading
-    } else if starts("markup.heading") {
+    } else if starts("meta.diff.header") || starts("markup.heading") {
         Role::Heading
     } else if starts("markup.underline.link") || starts("string.other.link") || starts("meta.link") {
         Role::Link
@@ -504,6 +598,65 @@ mod tests {
         assert_eq!(role_of(&lines[1], "1"), Role::Number);
         assert_eq!(role_of(&lines[1], "main"), Role::Function);
         assert_eq!(role_of(&lines[3], "after"), Role::Plain, "the fence is closed");
+    }
+
+    #[test]
+    fn markdown_list_fences_color_the_body_and_close_before_the_next_item() {
+        for (open, close) in [("\t", "\t"), ("\t", "   "), ("    ", "    "), ("   ", "   "), ("", "")] {
+            let text = format!("3. item\n\n{open}```bash\n\t  # café\n{close}```\n4. after");
+            let lines = marked(&mut highlighter("a.md"), &text);
+            assert_eq!(role_of(&lines[2], "```"), Role::Muted, "{open:?}");
+            assert_eq!(role_of(&lines[3], "# café"), Role::Muted, "{open:?}");
+            assert_eq!(role_of(&lines[5], "after"), Role::Plain, "{close:?}");
+            for (source, tokens) in text.split('\n').zip(lines) {
+                assert_eq!(tokens.into_iter().map(|(s, _)| s).collect::<String>(), source);
+            }
+        }
+    }
+
+    #[test]
+    fn markdown_indented_code_keeps_literal_fence_markers() {
+        for (before, indent) in [
+            ("", "    "),
+            ("", "\t"),
+            ("3. item\n\n", "       "),
+            ("3. item\n\noutside\n\n", "    "),
+        ] {
+            let text = format!("{before}{indent}```bash\n{indent}# café\n{indent}```\n\nafter");
+            let lines = marked(&mut highlighter("a.md"), &text);
+            let open = before.bytes().filter(|&b| b == b'\n').count();
+            assert_eq!(role_of(&lines[open], "```"), Role::Code, "{before:?}");
+            assert_eq!(role_of(&lines[open + 1], "# café"), Role::Code);
+            assert_eq!(role_of(lines.last().unwrap(), "after"), Role::Plain);
+        }
+    }
+
+    #[test]
+    fn markdown_list_fence_snapshots_are_invalidated_by_an_indentation_edit() {
+        let text = format!(
+            "3. item\n\n\t```bash\n{}   ```\n4. after",
+            "\t# café\n".repeat(STRIDE * 2)
+        );
+        let ranges = lines_of(&text);
+        let mut h = highlighter("a.md");
+        let all = h.lines(&text, 0..ranges.len(), |i| ranges[i].clone());
+        h.cached = None;
+        let view = STRIDE + 1..ranges.len();
+        let reopened = h.lines(&text, view.clone(), |i| {
+            assert!(i >= STRIDE);
+            ranges[i].clone()
+        });
+        assert_eq!(reopened, all[view.clone()]);
+        assert_eq!(reopened[0], vec![(0..1, Role::Code), (1..8, Role::Muted)]);
+
+        let edited = text.replacen("\t```bash", "       ```bash", 1);
+        let ranges = lines_of(&edited);
+        h.invalidate_from(2);
+        let updated = h.lines(&edited, view.clone(), |i| ranges[i].clone());
+        let fresh = highlighter("a.md").lines(&edited, view, |i| ranges[i].clone());
+        assert_eq!(updated, fresh);
+        assert_ne!(updated[0], reopened[0]);
+        assert_ne!(updated.last(), reopened.last());
     }
 
     #[test]

@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "code-edit"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "icu_properties",
  "roxmltree",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "code-edit-slint"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "code-edit",
  "slint",

@@ -1062,15 +1062,26 @@ impl Editor {
                 let home = key == Key::Home;
                 let target = if m.ctrl {
                     if home { 0 } else { b.text().len() }
-                } else if self.by_lines {
-                    if home {
-                        b.line_start(b.cursor())
+                } else if home {
+                    let range = if self.by_lines {
+                        b.line_start(b.cursor())..b.line_end(b.cursor())
                     } else {
-                        b.line_end(b.cursor())
+                        let (row, _) = self.wrapped.locate(b.cursor());
+                        self.wrapped.rows(row, row + 1).next().map_or(0..0, |r| r.bytes)
+                    };
+                    let line = &b.text()[range.clone()];
+                    let rest = line.trim_start_matches([' ', '\t']);
+                    let first = range.end - rest.len();
+                    if rest.is_empty() || b.cursor() == first {
+                        range.start
+                    } else {
+                        first
                     }
+                } else if self.by_lines {
+                    b.line_end(b.cursor())
                 } else {
                     let (row, _) = self.wrapped.locate(b.cursor());
-                    self.wrapped.offset_at(row, if home { 0 } else { usize::MAX })
+                    self.wrapped.offset_at(row, usize::MAX)
                 };
                 self.buf.set_cursor(target, m.shift);
             }
@@ -1914,6 +1925,46 @@ mod tests {
         assert_eq!(e.buf.cursor(), 12);
         e.key(Key::Home, CTRL, 10);
         assert_eq!(e.buf.cursor(), 0);
+    }
+
+    #[test]
+    fn home_toggles_indentation_and_row_start() {
+        for (text, first) in [
+            ("  text", 2),
+            ("\ttext", 1),
+            (" \t text", 3),
+            ("text", 0),
+            ("  \t", 0),
+            ("", 0),
+        ] {
+            let mut e = editor(text, 80, text.len());
+            for target in [first, 0, first, 0] {
+                e.key(Key::Home, NONE, 10);
+                assert_eq!(e.buf.cursor(), target, "{text:?}");
+            }
+        }
+        let mut e = editor("  abc def", 5, 4);
+        e.key(Key::Home, NONE, 10);
+        assert_eq!(e.buf.cursor(), 2);
+        e.key(Key::Home, NONE, 10);
+        assert_eq!(e.buf.cursor(), 0);
+        e.buf.set_cursor(8, false);
+        e.key(Key::Home, NONE, 10);
+        assert_eq!(e.buf.cursor(), 6);
+        e.set_by_lines(true);
+        e.key(Key::Home, NONE, 10);
+        assert_eq!(e.buf.cursor(), 2);
+        e.key(Key::Home, NONE, 10);
+        assert_eq!(e.buf.cursor(), 0);
+    }
+
+    #[test]
+    fn shift_home_extends_selection_to_both_stops() {
+        let mut e = editor("  text", 80, 6);
+        for target in [2, 0, 2] {
+            e.key(Key::Home, SHIFT, 10);
+            assert_eq!(e.buf.selection(), Some(target..6));
+        }
     }
 
     #[test]

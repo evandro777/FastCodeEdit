@@ -44,6 +44,7 @@ pub struct View {
     pub caret_line: usize,
     pub has_selection: bool,
     pub completions: Vec<String>,
+    pub finding: bool,
     /// Scroll the caret into view.
     pub reveal: i32,
     /// Take the keyboard.
@@ -66,6 +67,8 @@ struct Slot {
     ligatures: bool,
     whitespace: Whitespace,
     completions: Vec<String>,
+    /// A search is on (`Host::find`): mark the matches.
+    finding: bool,
     reveal: i32,
     focus: i32,
     top: i32,
@@ -87,6 +90,7 @@ impl Slot {
             ligatures: false,
             whitespace: Whitespace::default(),
             completions: Vec::new(),
+            finding: false,
             reveal: 0,
             focus: 0,
             top: 0,
@@ -102,7 +106,7 @@ impl Slot {
             whitespace: self.whitespace,
             wrap: self.wrap,
             line_numbers: self.line_numbers,
-            ..FrameOpts::default()
+            finding: self.finding,
         };
         let frame = self.editor.frame(self.first_row, self.visible_rows, &opts);
         let text = self.editor.buf.text();
@@ -111,6 +115,7 @@ impl Slot {
             caret_line: self.editor.line_col().0,
             has_selection: self.editor.buf.selection().is_some(),
             completions: self.completions.clone(),
+            finding: self.finding,
             reveal: self.reveal,
             focus: self.focus,
             top: self.top,
@@ -194,6 +199,11 @@ impl Host {
     /// The byte offset of the caret.
     pub fn cursor(&self, slot: usize) -> usize {
         self.slots.get(slot).map_or(0, |s| s.borrow().editor.buf.cursor())
+    }
+
+    /// The selected byte range, if any.
+    pub fn selection(&self, slot: usize) -> Option<Range<usize>> {
+        self.slots.get(slot).and_then(|s| s.borrow().editor.buf.selection())
     }
 
     /// Loads another text: no undo into the one before, and the view goes back to the top. Not told to the listener.
@@ -285,6 +295,19 @@ impl Host {
             s.editor.buf.select(range);
             s.reveal += 1;
         });
+    }
+
+    /// `Editor::find`, showing the match. An empty `needle` ends the search: the marks go, the selection stays.
+    pub fn find(&self, slot: usize, needle: &str, forward: bool, stay: bool) -> (usize, usize) {
+        self.with(slot, |s| {
+            let found = s.editor.find(needle, forward, stay);
+            s.finding = !needle.is_empty();
+            if found.1 > 0 {
+                s.reveal += 1;
+            }
+            found
+        })
+        .0
     }
 
     /// Puts `text` on the clipboard and selects the editor's whole text, to show what was copied. The app passes the
@@ -402,6 +425,17 @@ mod tests {
         let to = heard.clone();
         host.listen(move |_, slot, event| to.borrow_mut().push((slot, event)));
         (host, heard)
+    }
+
+    #[test]
+    fn find_selects_in_one_slot_and_an_empty_needle_keeps_the_selection() {
+        let (host, _) = host();
+        host.set_text(0, "ab AB");
+        assert_eq!(host.find(0, "ab", true, true), (1, 2));
+        assert_eq!(host.find(0, "ab", true, false), (2, 2));
+        assert_eq!(host.find(0, "", true, true), (0, 0));
+        assert_eq!(host.selection(0), Some(3..5));
+        assert_eq!(host.find(1, "ab", true, true), (0, 0));
     }
 
     fn ctrl() -> Mods {

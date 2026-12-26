@@ -16,15 +16,15 @@ FastEdit's `AGENTS.md`, "The editor surface".
 
 ```toml
 [dependencies]
-code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.0" }
+code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.2" }
 
 [build-dependencies]
-code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.0", default-features = false }
+code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.2", default-features = false }
 ```
 
 - `build.rs` gives `code_edit_slint::UI_DIR` to `slint_build::CompilerConfiguration::with_library_paths` as the library `code-edit`.
 - One editor wired by hand (FastEdit, FastDB): import `@code-edit/editor.slint`, feed it from `Editor::frame` and `keys::handle_key`.
-- Several (FastApiClient): re-export `EditorHost, EditorView, KeyReply, Span, SelRect, GutterRow` from `@code-edit/host.slint` in the root file, place `HostedEditor { slot: n; }`, and call `host!(&ui, count)`. It returns the `Host`: `set_text`, `text`, `set_language`, `replace` (one undo step), `listen`.
+- Several (FastApiClient): re-export `EditorHost, EditorView, KeyReply, Span, SelRect, GutterRow` from `@code-edit/host.slint` in the root file, place `HostedEditor { slot: n; }`, and call `host!(&ui, count)`. It returns the `Host`: `set_text`, `text`, `set_language`, `replace` (one undo step), `find` (select and highlight matches), `selection` (selected byte range), `listen`.
 - Slint compiles the shared files inside each app, so the app owns the generated types: shared Rust that names them can only be a macro.
 - The surface's own strings are in the gettext context `Editor`, so every app's `.po` table needs them. An app with `custom-menu` shows none of them.
 
@@ -39,3 +39,4 @@ sibling `FastCodeEdit/` folder. It is per app: a patch in the parent folder warn
 2. Bump `version` in `Cargo.toml`, `cargo check`, commit with `Cargo.lock`, push, tag `vX.Y.Z`, push the tag.
 3. In each app: change `tag` in its three `Cargo.toml` entries and in `flatpak/cargo-config.toml`, then
    `cargo update -p code-edit -p code-edit-slint` (with the override above moved aside) and commit `Cargo.lock`.
+   When updating FastEdit, use a FastMarkdown release that pins the same FastCodeEdit tag so both share one `code-edit` crate.
