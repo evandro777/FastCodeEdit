@@ -3,6 +3,7 @@ name = "code-edit-slint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "The Slint text surface of code-edit"
