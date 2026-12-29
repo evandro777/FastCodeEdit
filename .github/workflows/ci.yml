@@ -25,6 +25,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
+
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -45,5 +47,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.95
 
       - uses: Swatinem/rust-cache@v2
+
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
 
       - run: cargo check --locked
