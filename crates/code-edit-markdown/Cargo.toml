@@ -1,0 +1,12 @@
+[package]
+name = "code-edit-markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+code-edit = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.2" }
+fast-markdown-core = { git = "https://github.com/evandro777/FastMarkdown", rev = "e2cf6d5fcc39409509a01f567f66b581106d080d" }

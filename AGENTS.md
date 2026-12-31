@@ -1,7 +1,9 @@
 # AGENTS.md: FastCodeEdit
 
-The shared editor of the Fast apps. Read `README.md` for what the two crates are and how an app uses them; the design
+The shared editor of the Fast apps. Read `README.md` for the available crates and how an app uses them; the design
 notes (why the surface only draws, the sink, wrapping, macros) are in FastEdit's `AGENTS.md`, "The editor surface".
+
+See [FastEdit’s ownership note](../FastEdit/AGENTS.md#shared-code-ownership) for the repository boundaries and publication order.
 
 ## Rules
 

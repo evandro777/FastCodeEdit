@@ -686,6 +686,22 @@ impl Editor {
         rects.into_iter().map(|(row, col, len)| Rect { row, col, len })
     }
 
+    /// Project byte ranges such as diagnostics onto viewport rows, skipping ranges outside the viewport.
+    pub fn visible_rects(
+        &self,
+        ranges: impl IntoIterator<Item = Range<usize>>,
+        from: usize,
+        to: usize,
+    ) -> impl Iterator<Item = Rect> {
+        let end = self.buf.text().len();
+        let shown_from = self.wrapped.rows(from, to).next().map_or(end, |row| row.bytes.start);
+        let shown_to = self.wrapped.rows(from, to).last().map_or(end, |row| row.bytes.end);
+        ranges
+            .into_iter()
+            .filter(move |range| range.start <= shown_to && range.end >= shown_from)
+            .flat_map(move |range| self.rects(range, from, to))
+    }
+
     /// What to draw for a view whose first row is `first` and that holds `count` rows.
     pub fn frame(&mut self, first: usize, count: usize, opts: &FrameOpts) -> Frame {
         let (from, to) = (first.saturating_sub(MARGIN_ROWS), first + count + MARGIN_ROWS);
@@ -2340,6 +2356,14 @@ mod tests {
         e.press(1, 2, false, 1);
         e.drag(0, 3);
         assert_eq!(e.buf.selection(), Some(3..14));
+    }
+
+    #[test]
+    fn visible_ranges_project_only_onto_rows_in_the_viewport() {
+        let e = Editor::new("first\nsecond\nthird", 80);
+        let marks = e.visible_rects([0..3, 4..9, 14..16], 1, 2).collect::<Vec<_>>();
+        assert_eq!(marks.len(), 1);
+        assert_eq!((marks[0].row, marks[0].col, marks[0].len), (1, 0, 3));
     }
 
     #[test]

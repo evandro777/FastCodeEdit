@@ -14,6 +14,23 @@ use crate::keys::{Clipboard, KeyOutcome, handle_key};
 
 /// Two presses this close in time and place are a double click (and a third one a triple click).
 const MULTI_CLICK: Duration = Duration::from_millis(400);
+
+/// Tracks presses on the same editor cell for word and line selection.
+#[derive(Default)]
+pub struct Clicks(Option<(Instant, usize, usize, u8)>);
+
+impl Clicks {
+    pub fn press(&mut self, row: usize, col: usize) -> u8 {
+        let now = Instant::now();
+        let count = match self.0 {
+            Some((at, r, c, n)) if now - at < MULTI_CLICK && (r, c) == (row, col) && n < 3 => n + 1,
+            _ => 1,
+        };
+        self.0 = Some((now, row, col, count));
+        count
+    }
+}
+
 /// shortcut: a screen reader gets no text over this size, as it would be copied on every key.
 const SPOKEN_TEXT: usize = 64 * 1024;
 
@@ -74,8 +91,7 @@ struct Slot {
     top: i32,
     clip_count: i32,
     clip: String,
-    /// Where and when the last press was, and how many clicks it made.
-    press: Option<(Instant, usize, usize, u8)>,
+    press: Clicks,
 }
 
 impl Slot {
@@ -96,7 +112,7 @@ impl Slot {
             top: 0,
             clip_count: 0,
             clip: String::new(),
-            press: None,
+            press: Clicks::default(),
         }
     }
 
@@ -377,11 +393,7 @@ impl Host {
         self.edit(slot, |s| {
             match kind {
                 0 => {
-                    let clicks = match s.press {
-                        Some((at, r, c, n)) if at.elapsed() < MULTI_CLICK && (r, c) == (row, col) && n < 3 => n + 1,
-                        _ => 1,
-                    };
-                    s.press = Some((Instant::now(), row, col, clicks));
+                    let clicks = s.press.press(row, col);
                     s.completions.clear();
                     s.editor.press(row, col, shift, clicks);
                 }
@@ -443,6 +455,22 @@ mod tests {
             ctrl: true,
             ..Mods::default()
         }
+    }
+
+    #[test]
+    fn tracked_presses_select_a_word_then_a_line() {
+        let mut editor = Editor::new("one two\nnext", 80);
+        let mut clicks = Clicks::default();
+        editor.press(0, 1, false, clicks.press(0, 1));
+        assert_eq!(editor.buf.selection(), None);
+        editor.press(0, 1, false, clicks.press(0, 1));
+        assert_eq!(editor.buf.selection(), Some(0..3));
+        editor.press(0, 1, false, clicks.press(0, 1));
+        assert_eq!(editor.buf.selection(), Some(0..8));
+        assert_eq!(clicks.press(0, 1), 1);
+        assert_eq!(clicks.press(0, 2), 1);
+        clicks.0 = Some((Instant::now() - MULTI_CLICK, 0, 2, 1));
+        assert_eq!(clicks.press(0, 2), 1);
     }
 
     #[test]

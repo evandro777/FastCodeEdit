@@ -23,27 +23,10 @@ pub use slint;
 #[macro_export]
 macro_rules! host {
     ($ui:expr, $slots:expr) => {{
-        use $crate::code_edit::editor::{Mods, Rect, RowSpan};
+        use $crate::code_edit::editor::Mods;
         use $crate::slint::{ComponentHandle as _, Model as _, ModelRc, SharedString, VecModel};
-
         fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
             ModelRc::new(VecModel::from_iter(items))
-        }
-        fn rects(rects: Vec<Rect>) -> ModelRc<SelRect> {
-            model(rects.into_iter().map(|r| SelRect {
-                row: r.row as i32,
-                col: r.col as i32,
-                len: r.len as i32,
-            }))
-        }
-        fn spans(spans: Vec<RowSpan>) -> ModelRc<Span> {
-            model(spans.into_iter().map(|s| Span {
-                row: s.row as i32,
-                col: s.col as i32,
-                text: s.text.into(),
-                role: s.role as i32,
-                emoji: s.emoji,
-            }))
         }
 
         let ui = $ui;
@@ -57,34 +40,22 @@ macro_rules! host {
             let f = view.frame;
             views.set_row_data(
                 slot,
-                EditorView {
-                    total_rows: f.total_rows as i32,
-                    max_cols: f.max_cols as i32,
-                    spans: spans(f.spans),
-                    marks: spans(f.marks),
-                    tab_marks: rects(f.tabs),
-                    selection: rects(f.selection),
-                    matches: rects(f.matches),
-                    carets: rects(f.carets),
-                    brackets: rects(f.brackets),
-                    gutter_rows: model(f.gutter.into_iter().map(|(row, line)| GutterRow {
-                        row: row as i32,
-                        line: line as i32,
-                    })),
-                    gutter_digits: f.gutter_digits as i32,
-                    caret_row: f.caret_row as i32,
-                    caret_col: f.caret_col as i32,
-                    caret_line: view.caret_line as i32,
-                    has_selection: view.has_selection,
-                    finding: view.finding,
-                    completions: model(view.completions.into_iter().map(SharedString::from)),
-                    reveal: view.reveal,
-                    focus: view.focus,
-                    top: view.top,
-                    clip_count: view.clip_count,
-                    clip: view.clip.into(),
-                    spoken: view.spoken.into(),
-                },
+                $crate::frame_view!(
+                    f,
+                    EditorView {
+                        caret_line: view.caret_line as i32,
+                        has_selection: view.has_selection,
+                        finding: view.finding,
+                        completions: model(view.completions.into_iter().map(SharedString::from)),
+                        reveal: view.reveal,
+                        focus: view.focus,
+                        top: view.top,
+                        clip_count: view.clip_count,
+                        clip: view.clip.into(),
+                        spoken: view.spoken.into(),
+                        ..Default::default()
+                    }
+                ),
             );
         });
         let h = host.clone();
@@ -121,5 +92,56 @@ macro_rules! host {
             let _ = weak.upgrade_in_event_loop(|ui| ui.global::<EditorHost>().invoke_grammars_ready());
         });
         host
+    }};
+}
+
+/// Convert a viewport frame to the app's generated Slint types.
+#[cfg(feature = "rust")]
+#[macro_export]
+macro_rules! frame_view {
+    ($frame:expr, $view:expr) => {{
+        use $crate::code_edit::editor::{Rect, RowSpan};
+        use $crate::slint::{ModelRc, VecModel};
+
+        fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+            ModelRc::new(VecModel::from_iter(items))
+        }
+        fn rects(rects: Vec<Rect>) -> ModelRc<SelRect> {
+            model(rects.into_iter().map(|r| SelRect {
+                row: r.row as i32,
+                col: r.col as i32,
+                len: r.len as i32,
+            }))
+        }
+        fn spans(spans: Vec<RowSpan>) -> ModelRc<Span> {
+            model(spans.into_iter().map(|s| Span {
+                row: s.row as i32,
+                col: s.col as i32,
+                text: s.text.into(),
+                role: s.role as i32,
+                emoji: s.emoji,
+            }))
+        }
+
+        let f = $frame;
+        EditorView {
+            total_rows: f.total_rows as i32,
+            max_cols: f.max_cols as i32,
+            spans: spans(f.spans),
+            marks: spans(f.marks),
+            tab_marks: rects(f.tabs),
+            selection: rects(f.selection),
+            matches: rects(f.matches),
+            carets: rects(f.carets),
+            brackets: rects(f.brackets),
+            gutter_rows: model(f.gutter.into_iter().map(|(row, line)| GutterRow {
+                row: row as i32,
+                line: line as i32,
+            })),
+            gutter_digits: f.gutter_digits as i32,
+            caret_row: f.caret_row as i32,
+            caret_col: f.caret_col as i32,
+            ..$view
+        }
     }};
 }

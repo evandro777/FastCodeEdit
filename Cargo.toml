@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/code-edit", "crates/code-edit-slint"]
+members = ["crates/code-edit", "crates/code-edit-slint", "crates/code-edit-markdown"]
 resolver = "3"
 
 [workspace.package]
