@@ -1,6 +1,6 @@
 # FastCodeEdit
 
-The code editor of the Fast apps (FastEdit, FastDB, FastApiClient), as two crates in one workspace.
+The shared code editor for FastEdit, FastDB, and FastApiClient.
 
 | Crate | What it is |
 |---|---|
@@ -17,10 +17,10 @@ FastEdit's `AGENTS.md`, "The editor surface".
 
 ```toml
 [dependencies]
-code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.2" }
+code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.3" }
 
 [build-dependencies]
-code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.2", default-features = false }
+code-edit-slint = { git = "https://github.com/evandro777/FastCodeEdit", tag = "v0.1.3", default-features = false }
 ```
 
 - `build.rs` gives `code_edit_slint::UI_DIR` to `slint_build::CompilerConfiguration::with_library_paths` as the library `code-edit`.
@@ -36,8 +36,12 @@ sibling `FastCodeEdit/` folder. It is per app: a patch in the parent folder warn
 
 ## Releasing a change
 
-1. `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test` here, then build and test FastEdit, FastDB and FastApiClient.
-2. Bump `version` in `Cargo.toml`, `cargo check`, commit with `Cargo.lock`, push, tag `vX.Y.Z`, push the tag.
-3. In each app: change `tag` in its three `Cargo.toml` entries and in `flatpak/cargo-config.toml`, then
+1. Bump the workspace version in `Cargo.toml` and run `cargo check` to refresh `Cargo.lock`.
+2. Run `cargo fmt && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace` here,
+   then build and test FastEdit, FastDB and FastApiClient using the sibling overrides.
+3. Commit the release files, push, tag `vX.Y.Z`, and push the tag.
+4. Publish a FastMarkdown revision that uses the new editor base tag. With that revision available, update
+   `code-edit-markdown` to pin the same editor base and FastMarkdown revision, then release the extension.
+5. In each app, update the affected `Cargo.toml` entries and `flatpak/cargo-config.toml` pins, then
    `cargo update -p code-edit -p code-edit-slint` (with the override above moved aside) and commit `Cargo.lock`.
-   When updating FastEdit, use a FastMarkdown release that pins the same FastCodeEdit tag so both share one `code-edit` crate.
+   The app, Slint bindings, Markdown extension, and FastMarkdown must all resolve to the same `code-edit` revision.
